@@ -10,6 +10,7 @@
 #include "led.h"
 #include "adc_driver.h"
 #include "pwm_driver.h"
+#include "timer_driver.h"
 
 #include <stdint.h>
 #include <string.h>
@@ -17,11 +18,27 @@
 #include <stdio.h>
 #include <errno.h>
 
+typedef enum
+{
+    ADC_IDLE,
+    ADC_REQUEST_CLI,
+    ADC_REQUEST_PWM
+} AdcRequest;
+
+typedef enum
+{
+    PWM_MANUAL,
+    PWM_AUTO
+} PwmMode;
+
 static char command[16];
 static uint8_t command_index = 0U;
 static uint8_t command_overflow = 0U;
 
-static uint8_t adc_pending = 0U;
+static AdcRequest adc_request = ADC_IDLE;
+
+static PwmMode pwm_mode = PWM_MANUAL;
+static uint32_t last_conversion_ms = 0U;
 
 void cli_init(void) {
 	command_index = 0U;
@@ -70,16 +87,19 @@ static void cli_execute_command(void) {
 			uart2_write_string(response);
 		}
 	} else if (strcmp(command, "ADC READ") == 0) {
-		if(adc_pending == 0U)
+		if(adc_request == ADC_IDLE)
 		{
-			adc_pending = 1U;
+			adc_request = ADC_REQUEST_CLI;
 			adc1_start_conversion();
 		}
 		else
 		{
 			uart2_write_string("\r\nADC busy\r\n");
 		}
-	} else if (strncmp(command, "PWM ", 4) == 0) {
+	} else if (strcmp(command, "PWM AUTO") == 0){
+	    pwm_mode = PWM_AUTO;
+	    uart2_write_string("\r\nPWM automatic mode enabled\r\n");
+	}else if (strncmp(command, "PWM ", 4) == 0) {
 		char *number_text = &command[4];
 		char *endptr;
 
@@ -89,6 +109,8 @@ static void cli_execute_command(void) {
 		if (*number_text >= '0' && *number_text <= '9' && endptr != number_text
 				&& *endptr == '\0' &&
 				errno != ERANGE && duty_percent <= 100U) {
+
+			pwm_mode = PWM_MANUAL;
 			pwm_set_duty((uint8_t)duty_percent);
 
 			char response[64];
@@ -132,13 +154,14 @@ void cli_process(void) {
 
 	}
 
-	if(adc_pending == 1)
+	if(adc_request != ADC_IDLE)
 	{
 		uint16_t adc_value;
 
 		if(adc1_read_available(&adc_value))
 		{
-			adc_pending = 0;
+			if(adc_request == ADC_REQUEST_CLI)
+			{
 
 			char response[64];
 
@@ -148,7 +171,23 @@ void cli_process(void) {
 					"\r\nADC value: %u\r\nVoltage: %u mV\r\n", (unsigned int)adc_value, (unsigned int)adc_voltage);
 
 			uart2_write_string(response);
+			}
+			else if(adc_request == ADC_REQUEST_PWM && pwm_mode == PWM_AUTO)
+			{
+				uint8_t duty_percent = (adc_value * 100U) / 4095U;
+				pwm_set_duty(duty_percent);
+			}
+
+			adc_request = ADC_IDLE;
 		}
+	}
+
+	uint32_t now = tim2_get_ms();
+	if(pwm_mode == PWM_AUTO && adc_request == ADC_IDLE && (now - last_conversion_ms) >= 20U)
+	{
+		adc_request = ADC_REQUEST_PWM;
+		adc1_start_conversion();
+		last_conversion_ms = now;
 	}
 
 }
