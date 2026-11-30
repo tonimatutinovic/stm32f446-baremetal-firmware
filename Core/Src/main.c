@@ -30,6 +30,8 @@
 #include "cli.h"
 #include "adc_driver.h"
 #include "pwm_driver.h"
+#include "spi_driver.h"
+#include <stdio.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -106,6 +108,7 @@ int main(void)
   cli_init();
   adc1_init();
   pwm_init();
+  spi1_init();
 
   /* USER CODE END 2 */
 
