@@ -11,6 +11,7 @@
 #include "adc_driver.h"
 #include "pwm_driver.h"
 #include "timer_driver.h"
+#include "rc522_driver.h"
 
 #include <stdint.h>
 #include <string.h>
@@ -122,6 +123,34 @@ static void cli_execute_command(void) {
 		} else {
 			uart2_write_string("\r\nInvalid duty cycle percentage\r\n");
 		}
+	}else if (strcmp(command, "RFID READ") == 0)
+	{
+	    uint8_t atqa[2];
+	    uint8_t uid[4];
+
+	    uint8_t status = rc522_request_a(atqa);
+
+	    if (status == RC522_OK)
+	    {
+	        status = rc522_read_uid(uid);
+	    }
+
+	    if (status == RC522_OK)
+	    {
+	        char message[32];
+
+	        snprintf(message, sizeof(message), "\r\nUID: %02X:%02X:%02X:%02X\r\n", (unsigned int)uid[0], (unsigned int)uid[1], (unsigned int)uid[2], (unsigned int)uid[3]);
+
+	        uart2_write_string(message);
+	    }
+	    else if (status == RC522_TIMEOUT)
+	    {
+	        uart2_write_string("RFID timeout\r\n");
+	    }
+	    else
+	    {
+	        uart2_write_string("RFID error\r\n");
+	    }
 	}else {
 		uart2_write_string("\r\nUnknown command!\r\n");
 	}

@@ -31,6 +31,7 @@
 #include "adc_driver.h"
 #include "pwm_driver.h"
 #include "spi_driver.h"
+#include "rc522_driver.h"
 #include <stdio.h>
 /* USER CODE END Includes */
 
@@ -109,6 +110,7 @@ int main(void)
   adc1_init();
   pwm_init();
   spi1_init();
+  rc522_init();
 
   /* USER CODE END 2 */
 

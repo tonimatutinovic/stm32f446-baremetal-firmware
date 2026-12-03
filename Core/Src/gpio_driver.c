@@ -38,18 +38,34 @@ static uint8_t gpio_enable_clock(GPIO_TypeDef *port){
 	return 1U;
 }
 
+void gpio_init_output_state(GPIO_TypeDef *port, uint8_t pin, uint8_t initial_state)
+{
+	if (port == 0 || pin > 15U)
+	{
+		return;
+	}
+
+	if(gpio_enable_clock(port) == 0U)
+	{
+		return;
+	}
+
+	if(initial_state == 1U)
+	{
+		port->BSRR = (1U << pin);
+	}
+	else
+	{
+		port->BSRR = (1U << (pin + 16U));
+	}
+
+	port->MODER &= ~(3U << (2U*pin));
+	port->MODER |=  (1U << (2U*pin));
+}
 
 void gpio_init_output(GPIO_TypeDef *port, uint8_t pin)
 {
-	if (port == 0 || pin > 15U){
-		return;
-	}
-
-	if(gpio_enable_clock(port) == 0U){
-		return;
-	}
-    port->MODER &= ~(3U << (2U*pin));
-    port->MODER |=  (1U << (2U*pin));
+	gpio_init_output_state(port, pin, 0U);
 }
 
 void gpio_set_pin(GPIO_TypeDef *port, uint8_t pin)
@@ -58,7 +74,7 @@ void gpio_set_pin(GPIO_TypeDef *port, uint8_t pin)
 	    {
 	        return;
 	    }
-	// Set PA5 HIGH -> LED ON
+
     port->BSRR = (1U << pin);
 }
 

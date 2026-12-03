@@ -1,8 +1,8 @@
 # STM32F446RE Bare-Metal Firmware
 
-An embedded C firmware project focused on register-level peripheral programming, interrupt-driven communication, and non-blocking application architecture on the STM32F446RE microcontroller.
+An embedded C firmware project focused on register-level peripheral programming, interrupt-driven communication, and modular application architecture on the STM32F446RE microcontroller.
 
-The project integrates custom peripheral drivers into a modular firmware application without an RTOS. All implemented features have been tested on physical hardware.
+The project integrates custom peripheral and external device drivers into a cooperative firmware application without an RTOS. Implemented functionality has been tested on physical hardware.
 
 ## Key Features
 
@@ -15,6 +15,9 @@ The project integrates custom peripheral drivers into a modular firmware applica
 - Timer-based application scheduling
 - External interrupts with software button debounce
 - UART overflow detection and hardware validation
+- Register-level SPI communication
+- RC522 RFID card detection and UID reading
+- RFID communication timeouts, response validation and error handling
 
 ## Hardware and Development Environment
 
@@ -27,21 +30,24 @@ The project integrates custom peripheral drivers into a modular firmware applica
 | IDE | STM32CubeIDE |
 | Programming and debugging | On-board ST-LINK |
 | Serial interface | USART2, 115200 baud, 8N1 |
-| External components | Potentiometer, LED, resistor |
+| External components | Potentiometer, LED, resistor, RC522 RFID module, RFID card and key fob |
 
 STM32CubeIDE-generated startup and system initialization code are retained, while custom peripheral drivers access hardware registers directly rather than using HAL peripheral APIs.
+
+HAL_Delay is currently used for RC522 hardware reset and RF field stabilization.
 
 ## Implemented Peripherals
 
 | Peripheral | Implementation |
 |---|---|
-| GPIO | Output configuration, pin control, bit masks and output state reading |
+| GPIO | Output configuration with initial state, pin control, bit masks and output state reading |
 | USART2 | Interrupt-driven RX/TX, ring buffers, non-blocking transmission and overflow counters |
 | TIM2 | 1 ms application time base and non-blocking scheduling |
 | EXTI13 | User button interrupt with 30 ms software debounce |
 | SysTick | Millisecond timekeeping |
 | ADC1 | 12-bit asynchronous analog measurements on PA0 |
 | TIM3 | Hardware PWM at 1 kHz on PA6, with configurable duty cycle |
+| SPI1 | Full-duplex master communication, Mode 0, 8-bit frames and polling-based transfers |
 
 ### UART Ring Buffers
 
@@ -56,15 +62,15 @@ The transmission API returns the number of bytes accepted into the software buff
 
 ## Software Architecture
 
-The firmware separates application logic, peripheral drivers, and interrupt handling.
+The firmware separates application logic, peripheral drivers, external device drivers, and interrupt handling.
 
 **Application layer**
 
 - `main.c` — Initialization and main application loop
 - `led.c` — LED state management and non-blocking blinking
-- `cli.c` — Command processing, ADC request management and PWM operating modes
+- `cli.c` — Command processing, ADC request management, PWM operating modes and RFID requests
 
-**Driver layer**
+**Peripheral driver layer**
 
 - `gpio_driver`
 - `uart_driver`
@@ -73,6 +79,11 @@ The firmware separates application logic, peripheral drivers, and interrupt hand
 - `systick_driver`
 - `adc_driver`
 - `pwm_driver`
+- `spi_driver`
+
+**External device driver layer**
+
+- `rc522_driver` — RFID communication, card detection and UID reading
 
 Interrupt handlers manage hardware events, timing counters, communication buffers and ADC results. Application-level processing takes place in the main loop.
 
@@ -91,7 +102,7 @@ while (1)
 }
 ```
 
-The application uses a cooperative, non-blocking execution model. Hardware peripherals operate independently while interrupt handlers notify the application of completed operations.
+The application uses a cooperative execution model with non-blocking LED scheduling and asynchronous UART and ADC operations. SPI and RFID transactions currently use blocking communication.
 
 ## UART Command-Line Interface
 
@@ -106,6 +117,7 @@ Commands are sent through the ST-LINK Virtual COM Port.
 | `ADC READ` | Read the ADC value and estimated input voltage |
 | `PWM <duty>` | Set PWM duty cycle (0–100%) |
 | `PWM AUTO` | Enable potentiometer-based brightness control |
+| `RFID READ` | Detect an RFID card and display its four-byte UID |
 
 The CLI validates numeric arguments, detects command buffer overflow, and rejects invalid commands.
 
@@ -130,6 +142,23 @@ A valid manual PWM command disables automatic control. Pending automatic results
 
 The on-board LED, UART communication, and user button remain operational during automatic brightness control.
 
+## SPI and RFID Communication
+
+The SPI1 driver implements full-duplex, register-level communication with software slave management and bus idle detection. Device-specific chip-select handling is implemented in the RC522 driver.
+
+The RC522 driver builds on the SPI and GPIO drivers and implements:
+
+- REQA card detection and Cascade Level 1 anticollision
+- Four-byte UID extraction and BCC validation
+- Hardware (approximately 25 ms) and host-side (50 ms) communication timeouts
+- Input parameter and receive-buffer capacity validation
+- Centralized transaction cleanup and error handling
+- RF field reset for repeated card detection
+
+The host-side timeout uses unsigned elapsed-time arithmetic to handle timer counter wraparound.
+
+Internal register access and communication functions are encapsulated using static functions.
+
 ## Hardware Connections
 
 ### Potentiometer
@@ -150,6 +179,20 @@ D12 (PA6) → Resistor → LED → GND
 
 The on-board LED (PA5) and user button (PC13) require no additional wiring.
 
+### RC522 RFID Module
+
+| RC522 pin | NUCLEO connection |
+|---|---|
+| SDA / CS | D10 / PB6 |
+| SCK | D3 / PB3 |
+| MOSI | D4 / PB5 |
+| MISO | D5 / PB4 |
+| RST | D6 / PB10 |
+| 3.3V | 3.3 V |
+| GND | GND |
+
+The IRQ pin is unused. The module operates at 3.3 V.
+
 ## Hardware Testing and Validation
 
 Verified on physical NUCLEO-F446RE hardware:
@@ -163,6 +206,12 @@ Verified on physical NUCLEO-F446RE hardware:
 - Manual PWM control, including 0% and 100% duty cycles
 - Automatic brightness control and operating mode transitions
 - Concurrent operation of multiple peripherals
+- SPI loopback testing with `0xA5`, `0x5A`, `0x00` and `0xFF`
+- RC522 register access and FIFO data integrity
+- RFID card and key fob UID reading with BCC validation
+- No-card timeout and subsequent communication recovery
+- Repeated UID reading without microcontroller reset
+- Regression testing of existing application functionality
 
 ### UART Buffer Saturation Results
 
@@ -191,9 +240,12 @@ STATUS
 ADC READ
 PWM 50
 PWM AUTO
+RFID READ
 ```
 
 Rotate the potentiometer to adjust the external LED brightness. Send a manual PWM command to return to manual control.
+
+Place an RFID card or key fob near the RC522 module and execute `RFID READ` to display its UID.
 
 ## Known Limitations
 
@@ -203,6 +255,10 @@ Rotate the potentiometer to adjust the external LED brightness. Send a manual PW
 - ADC requests are serialized and may return an `ADC busy` response.
 - ADC voltage calculations assume a nominal 3.3 V reference voltage.
 - Automatic PWM control currently provides 1% duty cycle resolution.
+- SPI transfers are blocking and lack peripheral-level timeouts.
+- RFID transactions block main-loop processing, including a 20 ms RF field reset delay. The host-side timeout depends on SPI transfers completing and the TIM2 time base remaining operational.
+- RFID support is limited to single-card operation with four-byte UIDs, without full selection, authentication or memory access.
+- The tested RC522 module reports a version register value of `0x18`, which differs from documented MFRC522 revision values. Its exact silicon revision remains unverified.
 
 ## Project Structure
 
@@ -219,11 +275,15 @@ Drivers/
 
 ## Roadmap
 
-- [ ] SPI peripheral driver
+- [x] SPI peripheral driver
+- [x] RC522 RFID driver
 - [ ] I2C peripheral driver
 - [ ] DMA-based data transfers
 - [ ] Improved error handling and fault diagnostics
-- [ ] Additional hardware testing and documentation
+- [ ] Watchdog integration
+- [ ] CAN communication
+- [ ] RTOS-based application development
+- [ ] Additional hardware testing and timing analysis
 
 ## Development Approach
 
